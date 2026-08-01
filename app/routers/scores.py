@@ -5,13 +5,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_active_user
-from app.course_access import ensure_course_access
+from app.course_access import ensure_course_access, get_enrolled_students
 from app.database import get_db
 from app.models import CourseExamWeight, Score, Student, Subject, User, UserRole
 from app.routers.classes import get_accessible_class_ids
 from app.schemas import (
     CourseExamWeightResponse,
     CourseExamWeightUpdateRequest,
+    CourseFinalScoreResponse,
+    CourseFinalScoreStudentResponse,
+    CourseFinalScoreUpdateRequest,
     ScoreCreate,
     ScoreListResponse,
     ScoreResponse,
@@ -20,6 +23,7 @@ from app.schemas import (
 
 
 router = APIRouter(prefix="/api/scores", tags=["成绩管理"])
+FINAL_SCORE_EXAM_TYPE = "最终成绩"
 
 
 def _ensure_score_write_access(current_user: User):
@@ -50,6 +54,57 @@ def _serialize_exam_weight(item: CourseExamWeight) -> CourseExamWeightResponse:
         subject_id=item.subject_id,
         exam_type=item.exam_type,
         weight=item.weight,
+    )
+
+
+def _course_semester_label(subject: Subject) -> str:
+    if subject.semester_obj and subject.semester_obj.name:
+        return subject.semester_obj.name
+    return subject.semester or "未设置学期"
+
+
+def _build_course_final_score_response(subject: Subject, db: Session) -> CourseFinalScoreResponse:
+    enrollments = get_enrolled_students(subject.id, db)
+    semester = _course_semester_label(subject)
+    student_ids = [item.student_id for item in enrollments]
+    scores_by_student = {}
+
+    if student_ids:
+        final_scores = (
+            db.query(Score)
+            .filter(
+                Score.subject_id == subject.id,
+                Score.student_id.in_(student_ids),
+                Score.semester == semester,
+                Score.exam_type == FINAL_SCORE_EXAM_TYPE,
+            )
+            .order_by(Score.id.desc())
+            .all()
+        )
+        for score in final_scores:
+            scores_by_student.setdefault(score.student_id, score)
+
+    return CourseFinalScoreResponse(
+        subject_id=subject.id,
+        subject_name=subject.name,
+        class_id=subject.class_id,
+        class_name=subject.class_obj.name if subject.class_obj else None,
+        semester=semester,
+        students=[
+            CourseFinalScoreStudentResponse(
+                student_id=enrollment.student_id,
+                student_name=enrollment.student.name,
+                student_no=enrollment.student.student_no,
+                score_id=scores_by_student.get(enrollment.student_id).id
+                if scores_by_student.get(enrollment.student_id)
+                else None,
+                score=scores_by_student.get(enrollment.student_id).score
+                if scores_by_student.get(enrollment.student_id)
+                else None,
+            )
+            for enrollment in enrollments
+            if enrollment.student
+        ],
     )
 
 
@@ -216,6 +271,85 @@ def update_course_exam_weights(
         .all()
     )
     return [_serialize_exam_weight(item) for item in items]
+
+
+@router.get("/final/{subject_id}", response_model=CourseFinalScoreResponse)
+def get_course_final_scores(
+    subject_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    subject = ensure_course_access(subject_id, current_user, db)
+    if subject.class_id is None:
+        raise HTTPException(status_code=400, detail="课程尚未关联班级，无法录入最终成绩。")
+    return _build_course_final_score_response(subject, db)
+
+
+@router.put("/final/{subject_id}", response_model=CourseFinalScoreResponse)
+def update_course_final_scores(
+    subject_id: int,
+    payload: CourseFinalScoreUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    _ensure_score_write_access(current_user)
+    subject = ensure_course_access(subject_id, current_user, db)
+    if subject.class_id is None:
+        raise HTTPException(status_code=400, detail="课程尚未关联班级，无法录入最终成绩。")
+
+    enrollments = get_enrolled_students(subject_id, db)
+    enrollment_by_student = {item.student_id: item for item in enrollments}
+    semester = _course_semester_label(subject)
+    seen_student_ids = set()
+
+    for item in payload.scores:
+        if item.student_id in seen_student_ids:
+            raise HTTPException(status_code=400, detail=f"学生 ID {item.student_id} 在提交数据中重复。")
+        seen_student_ids.add(item.student_id)
+
+        enrollment = enrollment_by_student.get(item.student_id)
+        if not enrollment:
+            raise HTTPException(status_code=400, detail=f"学生 ID {item.student_id} 不在该课程学生名单中。")
+
+    for item in payload.scores:
+        enrollment = enrollment_by_student[item.student_id]
+        existing_scores = (
+            db.query(Score)
+            .filter(
+                Score.student_id == item.student_id,
+                Score.subject_id == subject_id,
+                Score.semester == semester,
+                Score.exam_type == FINAL_SCORE_EXAM_TYPE,
+            )
+            .order_by(Score.id.desc())
+            .all()
+        )
+        existing_score = existing_scores[0] if existing_scores else None
+
+        if item.score is None:
+            for score in existing_scores:
+                db.delete(score)
+            continue
+
+        if existing_score:
+            existing_score.score = item.score
+            existing_score.class_id = enrollment.class_id
+            for duplicate in existing_scores[1:]:
+                db.delete(duplicate)
+        else:
+            db.add(
+                Score(
+                    student_id=item.student_id,
+                    subject_id=subject_id,
+                    class_id=enrollment.class_id,
+                    score=item.score,
+                    exam_type=FINAL_SCORE_EXAM_TYPE,
+                    semester=semester,
+                )
+            )
+
+    db.commit()
+    return _build_course_final_score_response(subject, db)
 
 
 @router.put("/{score_id}", response_model=ScoreResponse)
@@ -432,4 +566,3 @@ async def create_scores_batch(
         errors.append(f"Database error: {exc}")
 
     return {"success": len(results), "failed": len(errors), "errors": errors}
-

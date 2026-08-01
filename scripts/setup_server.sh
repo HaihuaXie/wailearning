@@ -9,6 +9,7 @@ fi
 APP_ROOT="${APP_ROOT:-/opt/dd-class}"
 WEB_ROOT="${WEB_ROOT:-/var/www/wailearning.xyz}"
 APP_USER="${APP_USER:-ddclass}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -121,6 +122,8 @@ fi
 
 systemctl enable --now postgresql
 systemctl enable --now nginx
+
+bash "${REPO_ROOT}/scripts/install_certificate_renewal.sh"
 
 if command -v ufw >/dev/null 2>&1; then
   ufw allow OpenSSH || true

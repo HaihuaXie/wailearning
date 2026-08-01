@@ -128,6 +128,8 @@ const api = {
       }),
     update: (id, data) => http.put(`/scores/${id}`, data),
     delete: id => http.delete(`/scores/${id}`),
+    getFinalScores: subjectId => http.get(`/scores/final/${subjectId}`),
+    updateFinalScores: (subjectId, data) => http.put(`/scores/final/${subjectId}`, data),
     getStudentScores: (studentId, params) => http.get(`/scores/student/${studentId}`, { params }),
     getWeights: subjectId => http.get(`/scores/weights/${subjectId}`),
     updateWeights: (subjectId, data) => http.put(`/scores/weights/${subjectId}`, data)

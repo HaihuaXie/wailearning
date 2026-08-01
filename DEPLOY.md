@@ -109,8 +109,17 @@ sudo certbot --nginx -d wailearning.xyz -d www.wailearning.xyz
 Enable automatic renewal check:
 
 ```bash
-sudo systemctl status certbot.timer --no-pager
+sudo bash scripts/install_certificate_renewal.sh
+sudo systemctl list-timers --all | grep -E 'certbot|wailearning'
 ```
+
+If the browser reports that the certificate has already expired, renew it immediately:
+
+```bash
+sudo FORCE_RENEWAL=1 bash scripts/renew_certificate.sh
+```
+
+The installer starts the operating system's native Certbot timer when available and installs the project fallback timer otherwise. The project renewal service validates the certificate after Certbot runs and reloads Nginx only after `nginx -t` succeeds.
 
 ## 9. Validation Checklist
 

@@ -86,6 +86,12 @@ const routes = [
         component: () => import('@/views/Subjects.vue')
       },
       {
+        path: 'subjects/:id/final-scores',
+        name: 'CourseFinalScores',
+        component: () => import('@/views/CourseFinalScores.vue'),
+        meta: { requiresAdmin: true, title: '录入课程成绩' }
+      },
+      {
         path: 'semesters',
         name: 'Semesters',
         component: () => import('@/views/Semesters.vue'),

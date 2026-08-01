@@ -351,6 +351,32 @@ class ScoreListResponse(BaseModel):
     data: List[ScoreResponse]
 
 
+class CourseFinalScoreItem(BaseModel):
+    student_id: int
+    score: Optional[float] = Field(default=None, ge=0, le=100)
+
+
+class CourseFinalScoreUpdateRequest(BaseModel):
+    scores: List[CourseFinalScoreItem]
+
+
+class CourseFinalScoreStudentResponse(BaseModel):
+    student_id: int
+    student_name: str
+    student_no: Optional[str] = None
+    score_id: Optional[int] = None
+    score: Optional[float] = None
+
+
+class CourseFinalScoreResponse(BaseModel):
+    subject_id: int
+    subject_name: str
+    class_id: int
+    class_name: Optional[str] = None
+    semester: str
+    students: List[CourseFinalScoreStudentResponse]
+
+
 class CourseExamWeightItem(BaseModel):
     exam_type: str
     weight: float

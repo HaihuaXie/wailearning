@@ -122,8 +122,13 @@
           <el-table-column prop="description" label="课程简介" min-width="220" show-overflow-tooltip />
           <el-table-column label="操作" width="200" fixed="right">
             <template #default="{ row }">
-              <el-button type="primary" size="small" @click="openEditDialog(row)">编辑</el-button>
-              <el-button type="danger" size="small" @click="deleteCourse(row)">删除</el-button>
+              <div class="course-actions">
+                <div class="course-actions__primary">
+                  <el-button type="primary" size="small" @click="openEditDialog(row)">编辑</el-button>
+                  <el-button type="danger" size="small" @click="deleteCourse(row)">删除</el-button>
+                </div>
+                <el-button type="success" size="small" @click="openFinalScores(row)">录入成绩</el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -241,6 +246,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 
 import api from '@/api'
 import CourseSchedulePicker from '@/components/CourseSchedulePicker.vue'
@@ -260,6 +266,7 @@ import {
 } from '@/utils/courseTimes'
 
 const userStore = useUserStore()
+const router = useRouter()
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -416,6 +423,10 @@ const openEditDialog = course => {
   dialogVisible.value = true
 }
 
+const openFinalScores = course => {
+  router.push({ name: 'CourseFinalScores', params: { id: course.id } })
+}
+
 const getCourseTimeLines = course =>
   normalizeEditableCourseTimes(course)
     .map(formatCourseTimeEntry)
@@ -454,12 +465,22 @@ const submitForm = async () => {
 
 const deleteCourse = async course => {
   try {
-    await ElMessageBox.confirm(`确认删除课程“${course.name}”吗？`, '删除课程', { type: 'warning' })
+    await ElMessageBox.confirm(
+      `删除后课程及其相关数据将无法恢复。是否确认删除课程“${course.name}”？`,
+      '确认删除课程',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        distinguishCancelAndClose: true
+      }
+    )
     await api.courses.delete(course.id)
     ElMessage.success('课程已删除')
     await loadCourses()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (!['cancel', 'close'].includes(error)) {
       console.error('删除课程失败', error)
     }
   }
@@ -650,6 +671,22 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.course-actions {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.course-actions__primary {
+  display: flex;
+  align-items: center;
+}
+
+.course-actions > .el-button {
+  margin-left: 0;
 }
 
 .course-time-line {

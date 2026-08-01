@@ -56,4 +56,5 @@ parent-portal/.vite/
 create_*.py
 add_*.py
 test_*.py
+!tests/test_*.py
 temp_*.py
