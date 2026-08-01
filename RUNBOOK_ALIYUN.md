@@ -221,14 +221,22 @@ sudo certbot --nginx -d wailearning.xyz -d www.wailearning.xyz
 Then verify renewal timer:
 
 ```bash
-sudo systemctl status certbot.timer --no-pager
+sudo bash scripts/install_certificate_renewal.sh
+sudo systemctl list-timers --all | grep -E 'certbot|wailearning'
 ```
 
 Expected result:
 
 - Certbot completes successfully
 - Nginx is automatically updated for TLS
-- `certbot.timer` is enabled or active
+- A Certbot renewal timer is enabled and active (`certbot-renew.timer` on Alibaba Cloud Linux)
+- The certificate shown by `certbot certificates` is not expired
+
+If the current certificate is already expired, force a one-time renewal and safe Nginx reload:
+
+```bash
+sudo FORCE_RENEWAL=1 bash scripts/renew_certificate.sh
+```
 
 ## 10. Post-Deployment Acceptance Check
 

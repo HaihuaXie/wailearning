@@ -15,6 +15,9 @@ CERT_NAME="${CERT_NAME:-www.wailearning.xyz}"
 HTTP_TEMPLATE="${SOURCE_DIR}/nginx/wailearning.xyz.http.conf"
 HTTPS_TEMPLATE="${SOURCE_DIR}/nginx/wailearning.xyz.conf"
 CERT_DIR="/etc/letsencrypt/live/${CERT_NAME}"
+CERT_FILE="${CERT_DIR}/fullchain.pem"
+CERT_KEY="${CERT_DIR}/privkey.pem"
+CERT_RENEW_BEFORE_SECONDS="${CERT_RENEW_BEFORE_SECONDS:-2592000}"
 
 if [[ -d /etc/nginx/sites-available ]]; then
   NGINX_SITE="/etc/nginx/sites-available/wailearning.xyz.conf"
@@ -51,7 +54,17 @@ install -d -m 0755 /var/www/certbot
 install -d -m 0755 "${ADMIN_WEB_ROOT}"
 rsync -a --delete "${SOURCE_DIR}/frontend/dist/" "${ADMIN_WEB_ROOT}/"
 
-if [[ -f "${CERT_DIR}/fullchain.pem" && -f "${CERT_DIR}/privkey.pem" ]]; then
+if [[ -f "${CERT_FILE}" && -f "${CERT_KEY}" ]] && \
+   ! openssl x509 -checkend "${CERT_RENEW_BEFORE_SECONDS}" -noout -in "${CERT_FILE}"; then
+  echo "TLS certificate is expired or expires within 30 days; renewing it now."
+  CERT_NAME="${CERT_NAME}" bash "${SOURCE_DIR}/scripts/renew_certificate.sh"
+fi
+
+if [[ -f "${CERT_FILE}" && -f "${CERT_KEY}" ]]; then
+  if ! openssl x509 -checkend 0 -noout -in "${CERT_FILE}"; then
+    echo "Refusing to deploy Nginx with an expired TLS certificate."
+    exit 1
+  fi
   install -m 0644 "${HTTPS_TEMPLATE}" "${NGINX_SITE}"
 else
   install -m 0644 "${HTTP_TEMPLATE}" "${NGINX_SITE}"
