@@ -31,12 +31,18 @@
               </div>
 
               <div v-if="isAdminView" class="card-actions">
-                <el-button @click="downloadTemplate('xlsx')">Excel 模板</el-button>
-                <el-button @click="downloadTemplate('csv')">CSV 模板</el-button>
-                <el-button type="primary" :loading="importing" @click="triggerImport">
-                  一键导入名单
-                </el-button>
-                <el-button @click="router.push('/students/new')">新增学生</el-button>
+                <el-button type="primary" @click="router.push('/students/new')">新增学生</el-button>
+                <div class="import-action-group">
+                  <el-button type="primary" :loading="importing" @click="triggerImport">
+                    一键导入名单
+                  </el-button>
+                  <div class="template-links" aria-label="学生名单模板下载">
+                    <span>模板：</span>
+                    <el-link type="primary" :underline="false" @click="downloadTemplate('xlsx')">Excel</el-link>
+                    <span class="template-separator">|</span>
+                    <el-link type="primary" :underline="false" @click="downloadTemplate('csv')">CSV</el-link>
+                  </div>
+                </div>
                 <input
                   ref="fileInputRef"
                   class="hidden-file-input"
@@ -72,6 +78,22 @@
                 <el-tag :type="row.has_user ? 'success' : 'info'">
                   {{ row.has_user ? '已生成' : '未生成' }}
                 </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="成绩与绩点" width="150" align="center">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.gpa !== null && row.gpa !== undefined"
+                  link
+                  type="primary"
+                  class="gpa-link"
+                  @click="openAcademicRecord(row)"
+                >
+                  {{ Number(row.gpa).toFixed(2) }}
+                </el-button>
+                <el-button v-else link type="info" class="gpa-link" @click="openAcademicRecord(row)">
+                  暂无成绩
+                </el-button>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="180" fixed="right">
@@ -132,6 +154,59 @@
         </el-table>
       </el-card>
     </template>
+
+    <el-dialog
+      v-model="academicRecordVisible"
+      :title="academicRecordTitle"
+      width="720px"
+      destroy-on-close
+    >
+      <div v-loading="academicRecordLoading" class="academic-record">
+        <div v-if="academicRecord" class="academic-summary">
+          <div>
+            <span class="summary-label">平均绩点</span>
+            <strong class="summary-gpa">{{ formatGpa(academicRecord.gpa) }}</strong>
+          </div>
+          <div>
+            <span class="summary-label">已录入课程</span>
+            <strong>{{ academicRecord.course_count }} 门</strong>
+          </div>
+          <div>
+            <span class="summary-label">学号</span>
+            <strong>{{ academicRecord.student_no || '-' }}</strong>
+          </div>
+          <div>
+            <span class="summary-label">班级</span>
+            <strong>{{ academicRecord.class_name || '未分配班级' }}</strong>
+          </div>
+        </div>
+
+        <el-table
+          v-if="academicRecord"
+          :data="academicRecord.courses"
+          empty-text="暂无课程最终成绩"
+          max-height="420"
+        >
+          <el-table-column prop="subject_name" label="课程" min-width="180" />
+          <el-table-column prop="semester" label="学期" min-width="160" />
+          <el-table-column label="最终成绩" width="120" align="center">
+            <template #default="{ row }">{{ formatScore(row.final_score) }}</template>
+          </el-table-column>
+          <el-table-column label="单科绩点" width="120" align="center">
+            <template #default="{ row }">
+              <el-tag :type="gradePointTag(row.grade_point)">{{ Number(row.grade_point).toFixed(1) }}</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <p v-if="academicRecord" class="gpa-rule-tip">
+          平均绩点按已录入的各科最终成绩等权计算，采用 4.0 分段制；未录入最终成绩的课程不参与计算。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="academicRecordVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -163,6 +238,10 @@ const importing = ref(false)
 const students = ref([])
 const fileInputRef = ref(null)
 const classTeacherCourses = ref([])
+const academicRecordVisible = ref(false)
+const academicRecordLoading = ref(false)
+const academicRecord = ref(null)
+const academicRecordStudent = ref(null)
 
 const selectedCourse = computed(() => userStore.selectedCourse)
 const isAdminView = computed(() => userStore.isAdmin)
@@ -221,6 +300,35 @@ const cardTitle = computed(() => {
 
   return '课程学生名单'
 })
+
+const academicRecordTitle = computed(() =>
+  academicRecordStudent.value ? `${academicRecordStudent.value.name} · 各科成绩` : '各科成绩'
+)
+
+const formatGpa = value => (value === null || value === undefined ? '--' : Number(value).toFixed(2))
+const formatScore = value => (Number.isInteger(Number(value)) ? Number(value).toFixed(0) : Number(value).toFixed(1))
+const gradePointTag = value => {
+  if (Number(value) >= 3.7) return 'success'
+  if (Number(value) >= 2.0) return 'primary'
+  if (Number(value) >= 1.0) return 'warning'
+  return 'danger'
+}
+
+const openAcademicRecord = async student => {
+  academicRecordStudent.value = student
+  academicRecord.value = null
+  academicRecordVisible.value = true
+  academicRecordLoading.value = true
+
+  try {
+    academicRecord.value = await api.students.getAcademicRecord(student.id)
+  } catch (error) {
+    console.error('加载学生成绩明细失败', error)
+    academicRecordVisible.value = false
+  } finally {
+    academicRecordLoading.value = false
+  }
+}
 
 const genderText = gender => {
   if (gender === 'male') {
@@ -532,14 +640,22 @@ const deleteStudent = async student => {
   try {
     await ElMessageBox.confirm(
       `确认删除学生“${student.name}”吗？删除后会同步移除该学生的关联成绩、考勤和课程关联数据。`,
-      '删除学生',
-      { type: 'warning' }
+      '确认删除学生',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        distinguishCancelAndClose: true,
+        closeOnClickModal: false,
+        closeOnPressEscape: false
+      }
     )
     await api.students.delete(student.id)
     ElMessage.success('学生已删除')
     await loadStudents()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('删除学生失败', error)
     }
   }
@@ -638,8 +754,79 @@ watch(
 .card-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 12px;
+}
+
+.card-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.import-action-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.template-links {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.template-links :deep(.el-link) {
+  font-size: 12px;
+}
+
+.template-separator {
+  color: #cbd5e1;
+}
+
+.gpa-link {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.academic-record {
+  min-height: 180px;
+}
+
+.academic-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.academic-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.summary-label {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.summary-gpa {
+  color: #2563eb;
+  font-size: 22px;
+}
+
+.gpa-rule-tip {
+  margin: 14px 0 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .header-count {
@@ -666,6 +853,10 @@ watch(
 
   .card-actions {
     justify-content: stretch;
+  }
+
+  .academic-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

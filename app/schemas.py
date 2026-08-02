@@ -180,6 +180,8 @@ class StudentResponse(StudentBase):
     class_name: Optional[str] = None
     parent_code: Optional[str] = None
     has_user: bool = False
+    gpa: Optional[float] = None
+    final_score_count: int = 0
 
     class Config:
         from_attributes = True
@@ -188,6 +190,24 @@ class StudentResponse(StudentBase):
 class StudentListResponse(BaseModel):
     total: int
     data: List[StudentResponse]
+
+
+class StudentCourseGradeResponse(BaseModel):
+    subject_id: int
+    subject_name: str
+    semester: str
+    final_score: float
+    grade_point: float
+
+
+class StudentAcademicRecordResponse(BaseModel):
+    student_id: int
+    student_name: str
+    student_no: Optional[str] = None
+    class_name: Optional[str] = None
+    gpa: Optional[float] = None
+    course_count: int = 0
+    courses: List[StudentCourseGradeResponse]
 
 
 class CourseTimeItem(BaseModel):
