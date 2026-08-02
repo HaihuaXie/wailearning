@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models import Attendance, Class, CourseEnrollment, Gender, HomeworkSubmission, Score, Student, User, UserRole
 from app.routers.classes import get_accessible_class_ids
 from app.schemas import (
+    StudentAcademicRecordBatchRequest,
     StudentAcademicRecordResponse,
     StudentCourseGradeResponse,
     StudentCreate,
@@ -127,6 +128,40 @@ def _latest_final_scores(student_ids: Set[int], db: Session) -> Dict[int, List[S
         seen_course_keys.add(course_key)
         scores_by_student[score.student_id].append(score)
     return scores_by_student
+
+
+def _build_academic_record(student: Student, final_scores: List[Score]) -> StudentAcademicRecordResponse:
+    course_rows = [
+        StudentCourseGradeResponse(
+            subject_id=score.subject_id,
+            subject_name=score.subject.name if score.subject else "已删除课程",
+            semester=score.semester,
+            final_score=score.score,
+            grade_point=score_to_grade_point(score.score),
+        )
+        for score in sorted(
+            final_scores,
+            key=lambda item: (
+                item.semester or "",
+                item.subject.name if item.subject else "",
+            ),
+            reverse=True,
+        )
+    ]
+    gpa = (
+        round(sum(item.grade_point for item in course_rows) / len(course_rows), 2)
+        if course_rows
+        else None
+    )
+    return StudentAcademicRecordResponse(
+        student_id=student.id,
+        student_name=student.name,
+        student_no=student.student_no,
+        class_name=student.class_obj.name if student.class_obj else None,
+        gpa=gpa,
+        course_count=len(course_rows),
+        courses=course_rows,
+    )
 
 
 def clean_text(value: Optional[object]) -> str:
@@ -505,6 +540,34 @@ def create_students_batch(
     }
 
 
+@router.post("/academic-records", response_model=List[StudentAcademicRecordResponse])
+def get_student_academic_records(
+    payload: StudentAcademicRecordBatchRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="仅管理员可以批量导出学生成绩")
+
+    student_ids = list(dict.fromkeys(payload.student_ids))
+    if not student_ids:
+        raise HTTPException(status_code=400, detail="请至少选择一名学生")
+    if len(student_ids) > 1000:
+        raise HTTPException(status_code=400, detail="单次最多导出 1000 名学生")
+
+    students = db.query(Student).filter(Student.id.in_(student_ids)).all()
+    student_by_id = {student.id: student for student in students}
+    missing_ids = [student_id for student_id in student_ids if student_id not in student_by_id]
+    if missing_ids:
+        raise HTTPException(status_code=404, detail="部分学生不存在，请刷新名单后重试")
+
+    final_scores_by_student = _latest_final_scores(set(student_ids), db)
+    return [
+        _build_academic_record(student_by_id[student_id], final_scores_by_student[student_id])
+        for student_id in student_ids
+    ]
+
+
 @router.get("/{student_id}/academic-record", response_model=StudentAcademicRecordResponse)
 def get_student_academic_record(
     student_id: int,
@@ -520,38 +583,7 @@ def get_student_academic_record(
         raise HTTPException(status_code=403, detail="无权访问该学生成绩")
 
     final_scores = _latest_final_scores({student.id}, db)[student.id]
-    course_rows = [
-        StudentCourseGradeResponse(
-            subject_id=score.subject_id,
-            subject_name=score.subject.name if score.subject else "已删除课程",
-            semester=score.semester,
-            final_score=score.score,
-            grade_point=score_to_grade_point(score.score),
-        )
-        for score in sorted(
-            final_scores,
-            key=lambda item: (
-                item.semester or "",
-                item.subject.name if item.subject else "",
-            ),
-            reverse=True,
-        )
-    ]
-    gpa = (
-        round(sum(item.grade_point for item in course_rows) / len(course_rows), 2)
-        if course_rows
-        else None
-    )
-
-    return StudentAcademicRecordResponse(
-        student_id=student.id,
-        student_name=student.name,
-        student_no=student.student_no,
-        class_name=student.class_obj.name if student.class_obj else None,
-        gpa=gpa,
-        course_count=len(course_rows),
-        courses=course_rows,
-    )
+    return _build_academic_record(student, final_scores)
 
 
 @router.get("/{student_id}", response_model=StudentResponse)

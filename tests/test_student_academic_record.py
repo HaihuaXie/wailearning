@@ -1,5 +1,6 @@
 import unittest
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -9,9 +10,11 @@ from app.models import Class, Gender, Score, Student, Subject, User, UserRole
 from app.routers.students import (
     FINAL_SCORE_EXAM_TYPE,
     get_student_academic_record,
+    get_student_academic_records,
     score_to_grade_point,
     serialize_students,
 )
+from app.schemas import StudentAcademicRecordBatchRequest
 
 
 class StudentAcademicRecordTest(unittest.TestCase):
@@ -114,6 +117,24 @@ class StudentAcademicRecordTest(unittest.TestCase):
             {item.subject_name: item.final_score for item in record.courses},
             {"数学": 90, "英语": 70},
         )
+
+    def test_batch_academic_records_support_selected_students(self):
+        records = get_student_academic_records(
+            StudentAcademicRecordBatchRequest(student_ids=[self.student.id, self.student.id]),
+            self.db,
+            self.admin,
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].student_id, self.student.id)
+        self.assertEqual(records[0].course_count, 2)
+
+        with self.assertRaises(HTTPException) as context:
+            get_student_academic_records(
+                StudentAcademicRecordBatchRequest(student_ids=[]),
+                self.db,
+                self.admin,
+            )
+        self.assertEqual(context.exception.status_code, 400)
 
 
 if __name__ == "__main__":
