@@ -43,6 +43,9 @@
                     <el-link type="primary" :underline="false" @click="downloadTemplate('csv')">CSV</el-link>
                   </div>
                 </div>
+                <el-button type="success" :loading="exporting" @click="openExportDialog">
+                  一键导出成绩
+                </el-button>
                 <input
                   ref="fileInputRef"
                   class="hidden-file-input"
@@ -156,6 +159,66 @@
     </template>
 
     <el-dialog
+      v-model="exportDialogVisible"
+      title="选择需要导出成绩的学生"
+      width="760px"
+      destroy-on-close
+    >
+      <div class="export-toolbar">
+        <el-input
+          v-model="exportSearchKeyword"
+          clearable
+          placeholder="搜索姓名、学号或班级"
+          class="export-search"
+        />
+        <div class="export-selection-actions">
+          <el-button size="small" @click="selectAllExportStudents">全选全部</el-button>
+          <el-button size="small" @click="clearExportSelection">清空选择</el-button>
+        </div>
+      </div>
+
+      <el-table
+        ref="exportTableRef"
+        :data="filteredExportStudents"
+        row-key="id"
+        max-height="430"
+        empty-text="没有匹配的学生"
+        @selection-change="handleExportSelectionChange"
+      >
+        <el-table-column type="selection" width="55" :reserve-selection="true" />
+        <el-table-column prop="name" label="姓名" min-width="150" />
+        <el-table-column prop="student_no" label="学号" min-width="170" />
+        <el-table-column label="班级" min-width="170">
+          <template #default="{ row }">{{ row.class_name || '未分配班级' }}</template>
+        </el-table-column>
+        <el-table-column label="绩点" width="100" align="center">
+          <template #default="{ row }">{{ formatGpa(row.gpa) }}</template>
+        </el-table-column>
+      </el-table>
+
+      <p class="export-tip">
+        导出的 Excel 包含“学生绩点汇总”和“各科成绩明细”两个工作表。
+      </p>
+
+      <template #footer>
+        <div class="export-dialog-footer">
+          <span>已选择 {{ exportSelectedStudents.length }} / {{ students.length }} 人</span>
+          <div>
+            <el-button @click="exportDialogVisible = false">取消</el-button>
+            <el-button
+              type="success"
+              :loading="exporting"
+              :disabled="!exportSelectedStudents.length"
+              @click="exportSelectedScores"
+            >
+              导出 Excel
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="academicRecordVisible"
       :title="academicRecordTitle"
       width="720px"
@@ -211,7 +274,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
@@ -242,6 +305,11 @@ const academicRecordVisible = ref(false)
 const academicRecordLoading = ref(false)
 const academicRecord = ref(null)
 const academicRecordStudent = ref(null)
+const exportDialogVisible = ref(false)
+const exporting = ref(false)
+const exportSearchKeyword = ref('')
+const exportSelectedStudents = ref([])
+const exportTableRef = ref(null)
 
 const selectedCourse = computed(() => userStore.selectedCourse)
 const isAdminView = computed(() => userStore.isAdmin)
@@ -305,6 +373,16 @@ const academicRecordTitle = computed(() =>
   academicRecordStudent.value ? `${academicRecordStudent.value.name} · 各科成绩` : '各科成绩'
 )
 
+const filteredExportStudents = computed(() => {
+  const keyword = exportSearchKeyword.value.trim().toLowerCase()
+  if (!keyword) return students.value
+
+  return students.value.filter(student =>
+    [student.name, student.student_no, student.class_name]
+      .some(value => String(value || '').toLowerCase().includes(keyword))
+  )
+})
+
 const formatGpa = value => (value === null || value === undefined ? '--' : Number(value).toFixed(2))
 const formatScore = value => (Number.isInteger(Number(value)) ? Number(value).toFixed(0) : Number(value).toFixed(1))
 const gradePointTag = value => {
@@ -327,6 +405,105 @@ const openAcademicRecord = async student => {
     academicRecordVisible.value = false
   } finally {
     academicRecordLoading.value = false
+  }
+}
+
+const handleExportSelectionChange = selection => {
+  exportSelectedStudents.value = selection
+}
+
+const clearExportSelection = () => {
+  exportTableRef.value?.clearSelection()
+}
+
+const selectAllExportStudents = async () => {
+  exportTableRef.value?.clearSelection()
+  await nextTick()
+  students.value.forEach(student => exportTableRef.value?.toggleRowSelection(student, true))
+}
+
+const openExportDialog = async () => {
+  if (!students.value.length) {
+    ElMessage.warning('当前没有可导出的学生')
+    return
+  }
+
+  exportSearchKeyword.value = ''
+  exportSelectedStudents.value = []
+  exportDialogVisible.value = true
+  await nextTick()
+  await selectAllExportStudents()
+}
+
+const setExportColumnWidths = worksheet => {
+  worksheet['!cols'] = [
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 14 }
+  ]
+}
+
+const exportSelectedScores = async () => {
+  const selected = exportSelectedStudents.value
+  if (!selected.length) {
+    ElMessage.warning('请至少选择一名学生')
+    return
+  }
+
+  exporting.value = true
+  try {
+    const records = await api.students.getAcademicRecords(selected.map(student => student.id))
+    const summaryRows = records.map(record => ({
+      姓名: record.student_name,
+      学号: record.student_no || '',
+      班级: record.class_name || '未分配班级',
+      平均绩点: record.gpa === null || record.gpa === undefined ? '' : Number(record.gpa).toFixed(2),
+      已录入课程数: record.course_count
+    }))
+    const detailRows = records.flatMap(record => {
+      if (!record.courses.length) {
+        return [{
+          姓名: record.student_name,
+          学号: record.student_no || '',
+          班级: record.class_name || '未分配班级',
+          课程: '',
+          学期: '',
+          最终成绩: '',
+          单科绩点: ''
+        }]
+      }
+
+      return record.courses.map(course => ({
+        姓名: record.student_name,
+        学号: record.student_no || '',
+        班级: record.class_name || '未分配班级',
+        课程: course.subject_name,
+        学期: course.semester,
+        最终成绩: course.final_score,
+        单科绩点: Number(course.grade_point).toFixed(1)
+      }))
+    })
+
+    const workbook = XLSX.utils.book_new()
+    const summarySheet = XLSX.utils.json_to_sheet(summaryRows)
+    const detailSheet = XLSX.utils.json_to_sheet(detailRows)
+    setExportColumnWidths(summarySheet)
+    setExportColumnWidths(detailSheet)
+    XLSX.utils.book_append_sheet(workbook, summarySheet, '学生绩点汇总')
+    XLSX.utils.book_append_sheet(workbook, detailSheet, '各科成绩明细')
+
+    const dateText = new Date().toISOString().slice(0, 10)
+    XLSX.writeFile(workbook, `学生成绩_${dateText}.xlsx`)
+    ElMessage.success(`已导出 ${records.length} 名学生的成绩`)
+    exportDialogVisible.value = false
+  } catch (error) {
+    console.error('导出学生成绩失败', error)
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -791,6 +968,41 @@ watch(
   font-weight: 700;
 }
 
+.export-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.export-search {
+  max-width: 320px;
+}
+
+.export-selection-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.export-selection-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.export-tip {
+  margin: 14px 0 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.export-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: #475569;
+}
+
 .academic-record {
   min-height: 180px;
 }
@@ -857,6 +1069,16 @@ watch(
 
   .academic-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .export-toolbar,
+  .export-dialog-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .export-search {
+    max-width: none;
   }
 }
 </style>

@@ -210,6 +210,10 @@ class StudentAcademicRecordResponse(BaseModel):
     courses: List[StudentCourseGradeResponse]
 
 
+class StudentAcademicRecordBatchRequest(BaseModel):
+    student_ids: List[int]
+
+
 class CourseTimeItem(BaseModel):
     weekly_schedule: str
     course_start_at: datetime
