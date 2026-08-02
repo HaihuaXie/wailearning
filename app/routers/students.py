@@ -11,10 +11,18 @@ from app.course_access import sync_student_course_enrollments
 from app.database import get_db
 from app.models import Attendance, Class, CourseEnrollment, Gender, HomeworkSubmission, Score, Student, User, UserRole
 from app.routers.classes import get_accessible_class_ids
-from app.schemas import StudentCreate, StudentListResponse, StudentResponse, StudentUpdate
+from app.schemas import (
+    StudentAcademicRecordResponse,
+    StudentCourseGradeResponse,
+    StudentCreate,
+    StudentListResponse,
+    StudentResponse,
+    StudentUpdate,
+)
 
 
 router = APIRouter(prefix="/api/students", tags=["学生管理"])
+FINAL_SCORE_EXAM_TYPE = "最终成绩"
 
 
 FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
@@ -52,6 +60,8 @@ def build_student_response(
     *,
     class_name: Optional[str] = None,
     has_user: bool = False,
+    gpa: Optional[float] = None,
+    final_score_count: int = 0,
 ) -> StudentResponse:
     return StudentResponse(
         id=student.id,
@@ -67,7 +77,56 @@ def build_student_response(
         class_name=class_name,
         parent_code=student.parent_code,
         has_user=has_user,
+        gpa=gpa,
+        final_score_count=final_score_count,
     )
+
+
+def score_to_grade_point(score: float) -> float:
+    """Convert a 0-100 final score to the school's 4.0 grade-point scale."""
+    if score >= 90:
+        return 4.0
+    if score >= 85:
+        return 3.7
+    if score >= 82:
+        return 3.3
+    if score >= 78:
+        return 3.0
+    if score >= 75:
+        return 2.7
+    if score >= 72:
+        return 2.3
+    if score >= 68:
+        return 2.0
+    if score >= 64:
+        return 1.5
+    if score >= 60:
+        return 1.0
+    return 0.0
+
+
+def _latest_final_scores(student_ids: Set[int], db: Session) -> Dict[int, List[Score]]:
+    scores_by_student: Dict[int, List[Score]] = {student_id: [] for student_id in student_ids}
+    if not student_ids:
+        return scores_by_student
+
+    scores = (
+        db.query(Score)
+        .filter(
+            Score.student_id.in_(student_ids),
+            Score.exam_type == FINAL_SCORE_EXAM_TYPE,
+        )
+        .order_by(Score.id.desc())
+        .all()
+    )
+    seen_course_keys = set()
+    for score in scores:
+        course_key = (score.student_id, score.subject_id)
+        if course_key in seen_course_keys:
+            continue
+        seen_course_keys.add(course_key)
+        scores_by_student[score.student_id].append(score)
+    return scores_by_student
 
 
 def clean_text(value: Optional[object]) -> str:
@@ -99,11 +158,23 @@ def serialize_students(students: List[Student], db: Session) -> List[StudentResp
             for (username,) in db.query(User.username).filter(User.username.in_(student_nos)).all()
         }
 
+    final_scores_by_student = _latest_final_scores({student.id for student in students}, db)
+
     return [
         build_student_response(
             student,
             class_name=class_map.get(student.class_id),
             has_user=clean_text(student.student_no) in existing_usernames,
+            gpa=(
+                round(
+                    sum(score_to_grade_point(item.score) for item in final_scores_by_student[student.id])
+                    / len(final_scores_by_student[student.id]),
+                    2,
+                )
+                if final_scores_by_student[student.id]
+                else None
+            ),
+            final_score_count=len(final_scores_by_student[student.id]),
         )
         for student in students
     ]
@@ -432,6 +503,55 @@ def create_students_batch(
         "failed_data": failed_data,
         "created_classes": created_classes,
     }
+
+
+@router.get("/{student_id}/academic-record", response_model=StudentAcademicRecordResponse)
+def get_student_academic_record(
+    student_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="学生不存在")
+
+    class_ids = get_accessible_class_ids(current_user, db)
+    if student.class_id not in class_ids:
+        raise HTTPException(status_code=403, detail="无权访问该学生成绩")
+
+    final_scores = _latest_final_scores({student.id}, db)[student.id]
+    course_rows = [
+        StudentCourseGradeResponse(
+            subject_id=score.subject_id,
+            subject_name=score.subject.name if score.subject else "已删除课程",
+            semester=score.semester,
+            final_score=score.score,
+            grade_point=score_to_grade_point(score.score),
+        )
+        for score in sorted(
+            final_scores,
+            key=lambda item: (
+                item.semester or "",
+                item.subject.name if item.subject else "",
+            ),
+            reverse=True,
+        )
+    ]
+    gpa = (
+        round(sum(item.grade_point for item in course_rows) / len(course_rows), 2)
+        if course_rows
+        else None
+    )
+
+    return StudentAcademicRecordResponse(
+        student_id=student.id,
+        student_name=student.name,
+        student_no=student.student_no,
+        class_name=student.class_obj.name if student.class_obj else None,
+        gpa=gpa,
+        course_count=len(course_rows),
+        courses=course_rows,
+    )
 
 
 @router.get("/{student_id}", response_model=StudentResponse)
