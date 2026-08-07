@@ -230,6 +230,7 @@ const classContextText = computed(() => `班级课程 ${classTeacherCourses.valu
 
 const routeNameMap = {
   '/courses': '我的课程',
+  '/my-grades': '我的成绩',
   '/course-home': '课程主页',
   '/dashboard': '课程仪表盘',
   '/classes': '班级管理',
@@ -271,10 +272,11 @@ const teacherMenu = [
 
 const studentBaseMenu = [
   { path: '/courses', label: '我的课程', icon: Reading },
-  { path: '/course-home', label: '课程主页', icon: School }
+  { path: '/my-grades', label: '我的成绩', icon: DataAnalysis }
 ]
 
 const studentMenu = [
+  { path: '/course-home', label: '课程主页', icon: School },
   { path: '/materials', label: '课程资料', icon: Collection },
   { path: '/homework', label: '课程作业', icon: Reading },
   { path: '/notifications', label: '课程通知', icon: Bell }
@@ -292,7 +294,7 @@ const adminMenu = [
 
 const menuItems = computed(() => {
   if (userStore.isStudent) {
-    return selectedCourse.value ? [...studentBaseMenu, ...studentMenu] : [studentBaseMenu[0]]
+    return selectedCourse.value ? [...studentBaseMenu, ...studentMenu] : studentBaseMenu
   }
 
   if (userStore.isAdmin) {

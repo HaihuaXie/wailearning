@@ -22,6 +22,12 @@ const routes = [
         component: () => import('@/views/MyCourses.vue')
       },
       {
+        path: 'my-grades',
+        name: 'MyGrades',
+        component: () => import('@/views/MyGrades.vue'),
+        meta: { requiresStudent: true, title: '我的成绩' }
+      },
+      {
         path: 'course-home',
         name: 'StudentCourseHome',
         component: () => import('@/views/StudentCourseHome.vue')
@@ -176,6 +182,11 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  if (to.meta.requiresStudent && !userStore.isStudent) {
+    next(userStore.isAdmin ? adminHomePath : '/dashboard')
+    return
+  }
+
   if (userStore.isAdmin && adminHiddenPaths.includes(to.path)) {
     next(adminHomePath)
     return
@@ -196,7 +207,7 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  if (userStore.isStudent && to.path !== '/courses' && !userStore.selectedCourse) {
+  if (userStore.isStudent && !['/courses', '/my-grades'].includes(to.path) && !userStore.selectedCourse) {
     next('/courses')
     return
   }

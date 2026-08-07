@@ -17,6 +17,8 @@ from app.schemas import (
     StudentCourseGradeResponse,
     StudentCreate,
     StudentListResponse,
+    StudentMyGradeCourseResponse,
+    StudentMyGradesResponse,
     StudentResponse,
     StudentUpdate,
 )
@@ -160,6 +162,81 @@ def _build_academic_record(student: Student, final_scores: List[Score]) -> Stude
         class_name=student.class_obj.name if student.class_obj else None,
         gpa=gpa,
         course_count=len(course_rows),
+        courses=course_rows,
+    )
+
+
+def _resolve_current_student(current_user: User, db: Session) -> Student:
+    if current_user.role != UserRole.STUDENT:
+        raise HTTPException(status_code=403, detail="仅学生账号可以查看我的成绩")
+
+    query = db.query(Student).filter(Student.student_no == current_user.username)
+    if current_user.class_id is not None:
+        query = query.filter(Student.class_id == current_user.class_id)
+    students = query.order_by(Student.id.asc()).limit(2).all()
+    if not students:
+        raise HTTPException(status_code=404, detail="当前账号尚未关联学生档案，请联系管理员")
+    if len(students) > 1:
+        raise HTTPException(status_code=409, detail="当前账号对应多个学生档案，请联系管理员处理")
+    return students[0]
+
+
+def _subject_semester_label(subject) -> str:
+    if subject.semester_obj and subject.semester_obj.name:
+        return subject.semester_obj.name
+    return subject.semester or "未设置学期"
+
+
+def _build_my_grades(student: Student, db: Session) -> StudentMyGradesResponse:
+    enrollments = (
+        db.query(CourseEnrollment)
+        .filter(CourseEnrollment.student_id == student.id)
+        .order_by(CourseEnrollment.id.asc())
+        .all()
+    )
+    subject_ids = {item.subject_id for item in enrollments}
+    final_scores = _latest_final_scores({student.id}, db)[student.id]
+    final_score_by_subject = {
+        score.subject_id: score
+        for score in final_scores
+        if score.subject_id in subject_ids
+    }
+
+    course_rows = []
+    for enrollment in enrollments:
+        subject = enrollment.course
+        if not subject:
+            continue
+        final_score = final_score_by_subject.get(subject.id)
+        course_rows.append(
+            StudentMyGradeCourseResponse(
+                subject_id=subject.id,
+                subject_name=subject.name,
+                teacher_name=subject.teacher.real_name if subject.teacher else None,
+                semester=_subject_semester_label(subject),
+                course_type=enrollment.enrollment_type or subject.course_type or "required",
+                status=subject.status or "active",
+                final_score=final_score.score if final_score else None,
+                grade_point=score_to_grade_point(final_score.score) if final_score else None,
+            )
+        )
+
+    course_rows.sort(
+        key=lambda item: (
+            item.status != "active",
+            item.semester or "",
+            item.subject_name,
+        )
+    )
+    grade_points = [item.grade_point for item in course_rows if item.grade_point is not None]
+    return StudentMyGradesResponse(
+        student_id=student.id,
+        student_name=student.name,
+        student_no=student.student_no,
+        class_name=student.class_obj.name if student.class_obj else None,
+        gpa=round(sum(grade_points) / len(grade_points), 2) if grade_points else None,
+        total_course_count=len(course_rows),
+        graded_course_count=len(grade_points),
         courses=course_rows,
     )
 
@@ -538,6 +615,15 @@ def create_students_batch(
         "failed_data": failed_data,
         "created_classes": created_classes,
     }
+
+
+@router.get("/me/grades", response_model=StudentMyGradesResponse)
+def get_my_grades(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    student = _resolve_current_student(current_user, db)
+    return _build_my_grades(student, db)
 
 
 @router.post("/academic-records", response_model=List[StudentAcademicRecordResponse])
