@@ -108,6 +108,7 @@ const api = {
   students: {
     list: params => http.get('/students', { params }),
     get: id => http.get(`/students/${id}`),
+    getMyGrades: () => http.get('/students/me/grades'),
     getAcademicRecord: id => http.get(`/students/${id}/academic-record`),
     getAcademicRecords: studentIds => http.post('/students/academic-records', { student_ids: studentIds }),
     create: data => http.post('/students', data),

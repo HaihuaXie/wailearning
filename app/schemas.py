@@ -214,6 +214,28 @@ class StudentAcademicRecordBatchRequest(BaseModel):
     student_ids: List[int]
 
 
+class StudentMyGradeCourseResponse(BaseModel):
+    subject_id: int
+    subject_name: str
+    teacher_name: Optional[str] = None
+    semester: Optional[str] = None
+    course_type: str
+    status: str
+    final_score: Optional[float] = None
+    grade_point: Optional[float] = None
+
+
+class StudentMyGradesResponse(BaseModel):
+    student_id: int
+    student_name: str
+    student_no: Optional[str] = None
+    class_name: Optional[str] = None
+    gpa: Optional[float] = None
+    total_course_count: int = 0
+    graded_course_count: int = 0
+    courses: List[StudentMyGradeCourseResponse]
+
+
 class CourseTimeItem(BaseModel):
     weekly_schedule: str
     course_start_at: datetime
