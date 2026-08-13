@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_active_user
-from app.course_access import ensure_course_access, get_enrolled_students
+from app.course_access import ensure_course_access, get_accessible_course_ids, get_enrolled_students
 from app.database import get_db
 from app.models import CourseExamWeight, Score, Student, Subject, User, UserRole
 from app.routers.classes import get_accessible_class_ids
@@ -29,6 +29,35 @@ FINAL_SCORE_EXAM_TYPE = "最终成绩"
 def _ensure_score_write_access(current_user: User):
     if current_user.role == UserRole.STUDENT:
         raise HTTPException(status_code=403, detail="Students cannot modify scores.")
+
+
+def _resolve_current_student(current_user: User, db: Session) -> Student:
+    """Return the student profile linked to a student login.
+
+    Student logins use the student number as their username.  Keep this lookup
+    in the scores router as well as the student-record router so that the
+    general score endpoint cannot be used to bypass the student grade view.
+    """
+    query = db.query(Student).filter(Student.student_no == current_user.username)
+    if current_user.class_id is not None:
+        query = query.filter(Student.class_id == current_user.class_id)
+
+    students = query.order_by(Student.id.asc()).limit(2).all()
+    if not students:
+        raise HTTPException(status_code=404, detail="当前账号尚未关联学生档案，请联系管理员")
+    if len(students) > 1:
+        raise HTTPException(status_code=409, detail="当前账号对应多个学生档案，请联系管理员处理")
+    return students[0]
+
+
+def _ensure_score_access(score: Score, current_user: User, db: Session) -> None:
+    """Check access through the score's course, never only its class."""
+    try:
+        ensure_course_access(score.subject_id, current_user, db)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="You do not have access to this score.")
 
 
 def _serialize_score(score: Score) -> ScoreResponse:
@@ -146,6 +175,20 @@ def get_scores(
     class_ids = get_accessible_class_ids(current_user, db)
     query = db.query(Score).filter(Score.class_id.in_(class_ids))
 
+    # A student may only retrieve their own published final scores.  Do not
+    # trust request filters here: callers could otherwise omit or replace them
+    # and receive classmates' course/exam records.
+    if current_user.role == UserRole.STUDENT:
+        student = _resolve_current_student(current_user, db)
+        query = query.filter(
+            Score.student_id == student.id,
+            Score.exam_type == FINAL_SCORE_EXAM_TYPE,
+        )
+    elif current_user.role == UserRole.TEACHER:
+        # A course teacher may share a class with other teachers, but must not
+        # see their courses' score records.
+        query = query.filter(Score.subject_id.in_(get_accessible_course_ids(current_user, db)))
+
     if class_id:
         if class_id not in class_ids:
             raise HTTPException(status_code=403, detail="You do not have access to this class.")
@@ -180,9 +223,12 @@ def create_score(
     if not student or student.class_id != score_data.class_id:
         raise HTTPException(status_code=400, detail="Student not found in the selected class.")
 
-    subject = db.query(Subject).filter(Subject.id == score_data.subject_id).first()
-    if not subject:
+    try:
+        subject = ensure_course_access(score_data.subject_id, current_user, db)
+    except ValueError:
         raise HTTPException(status_code=400, detail="Course not found.")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="You do not have access to this course.")
     if subject.class_id and subject.class_id != score_data.class_id:
         raise HTTPException(status_code=400, detail="The selected course does not belong to this class.")
 
@@ -364,9 +410,7 @@ def update_score(
     if not score:
         raise HTTPException(status_code=404, detail="Score not found.")
 
-    class_ids = get_accessible_class_ids(current_user, db)
-    if score.class_id not in class_ids:
-        raise HTTPException(status_code=403, detail="You do not have access to this score.")
+    _ensure_score_access(score, current_user, db)
 
     if score_data.score is not None:
         score.score = score_data.score
@@ -405,9 +449,7 @@ def delete_score(
     if not score:
         raise HTTPException(status_code=404, detail="Score not found.")
 
-    class_ids = get_accessible_class_ids(current_user, db)
-    if score.class_id not in class_ids:
-        raise HTTPException(status_code=403, detail="You do not have access to this score.")
+    _ensure_score_access(score, current_user, db)
 
     db.delete(score)
     db.commit()
@@ -431,6 +473,8 @@ def get_student_scores(
         raise HTTPException(status_code=403, detail="You do not have access to this student.")
 
     query = db.query(Score).filter(Score.student_id == student_id)
+    if current_user.role == UserRole.TEACHER:
+        query = query.filter(Score.subject_id.in_(get_accessible_course_ids(current_user, db)))
     if semester:
         query = query.filter(Score.semester == semester)
     if subject_id:
@@ -473,6 +517,7 @@ async def create_scores_batch(
         return {"success": 0, "failed": 0, "errors": ["No valid score data found."]}
 
     class_ids = get_accessible_class_ids(current_user, db)
+    accessible_course_ids = set(get_accessible_course_ids(current_user, db))
     results = []
     errors = []
     seen_keys = set()
@@ -494,6 +539,9 @@ async def create_scores_batch(
             continue
         if not subject_id:
             errors.append(f"Row {index}: missing course ID.")
+            continue
+        if subject_id not in accessible_course_ids:
+            errors.append(f"Row {index}: no access to the selected course.")
             continue
 
         student = db.query(Student).filter(Student.student_no == student_no, Student.class_id == class_id).first()

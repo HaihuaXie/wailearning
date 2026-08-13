@@ -10,6 +10,7 @@ from app.models import Class, CourseEnrollment, Score, Semester, Student, Subjec
 from app.routers.scores import (
     FINAL_SCORE_EXAM_TYPE,
     get_course_final_scores,
+    get_scores,
     update_course_final_scores,
 )
 from app.schemas import CourseFinalScoreItem, CourseFinalScoreUpdateRequest
@@ -64,6 +65,15 @@ class CourseFinalScoresTest(unittest.TestCase):
                 for student in self.students
             ]
         )
+        self.student_user = User(
+            username=self.students[0].student_no,
+            hashed_password="test",
+            real_name=self.students[0].name,
+            role=UserRole.STUDENT.value,
+            class_id=class_obj.id,
+            is_active=True,
+        )
+        self.db.add(self.student_user)
         self.db.commit()
 
     def tearDown(self):
@@ -118,6 +128,101 @@ class CourseFinalScoresTest(unittest.TestCase):
                 self.admin,
             )
         self.assertEqual(context.exception.status_code, 400)
+
+    def test_student_score_list_only_returns_their_final_scores(self):
+        self.db.add_all(
+            [
+                Score(
+                    student_id=self.students[0].id,
+                    subject_id=self.subject.id,
+                    class_id=self.subject.class_id,
+                    score=76,
+                    exam_type="平时成绩",
+                    semester=self.subject.semester,
+                ),
+                Score(
+                    student_id=self.students[0].id,
+                    subject_id=self.subject.id,
+                    class_id=self.subject.class_id,
+                    score=88,
+                    exam_type=FINAL_SCORE_EXAM_TYPE,
+                    semester=self.subject.semester,
+                ),
+                Score(
+                    student_id=self.students[1].id,
+                    subject_id=self.subject.id,
+                    class_id=self.subject.class_id,
+                    score=95,
+                    exam_type=FINAL_SCORE_EXAM_TYPE,
+                    semester=self.subject.semester,
+                ),
+            ]
+        )
+        self.db.commit()
+
+        result = get_scores(
+            student_id=self.students[1].id,
+            exam_type="平时成绩",
+            db=self.db,
+            current_user=self.student_user,
+        )
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual([item.student_id for item in result.data], [self.students[0].id])
+        self.assertEqual([item.exam_type for item in result.data], [FINAL_SCORE_EXAM_TYPE])
+
+    def test_teacher_score_list_only_returns_their_courses(self):
+        teacher = User(
+            username="teacher-a",
+            hashed_password="test",
+            real_name="教师甲",
+            role=UserRole.TEACHER.value,
+            is_active=True,
+        )
+        other_teacher = User(
+            username="teacher-b",
+            hashed_password="test",
+            real_name="教师乙",
+            role=UserRole.TEACHER.value,
+            is_active=True,
+        )
+        self.db.add_all([teacher, other_teacher])
+        self.db.flush()
+        self.subject.teacher_id = teacher.id
+        other_subject = Subject(
+            name="物理",
+            teacher_id=other_teacher.id,
+            class_id=self.subject.class_id,
+            semester=self.subject.semester,
+        )
+        self.db.add(other_subject)
+        self.db.flush()
+        self.db.add_all(
+            [
+                Score(
+                    student_id=self.students[0].id,
+                    subject_id=self.subject.id,
+                    class_id=self.subject.class_id,
+                    score=88,
+                    exam_type=FINAL_SCORE_EXAM_TYPE,
+                    semester=self.subject.semester,
+                ),
+                Score(
+                    student_id=self.students[0].id,
+                    subject_id=other_subject.id,
+                    class_id=self.subject.class_id,
+                    score=91,
+                    exam_type=FINAL_SCORE_EXAM_TYPE,
+                    semester=self.subject.semester,
+                ),
+            ]
+        )
+        self.db.commit()
+
+        result = get_scores(db=self.db, current_user=teacher)
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual([item.subject_id for item in result.data], [self.subject.id])
 
 
 if __name__ == "__main__":
