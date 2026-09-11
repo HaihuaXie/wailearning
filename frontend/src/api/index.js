@@ -96,6 +96,7 @@ const api = {
     get: id => http.get(`/users/${id}`),
     create: data => http.post('/users', data),
     update: (id, data) => http.put(`/users/${id}`, data),
+    resetPassword: id => http.post(`/users/${id}/reset-password`),
     delete: id => http.delete(`/users/${id}`)
   },
   classes: {

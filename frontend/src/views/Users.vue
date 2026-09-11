@@ -49,6 +49,7 @@
       :title="editingUser ? '编辑用户' : '新建用户'"
       width="520px"
       destroy-on-close
+      :before-close="beforeCloseUserDialog"
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
         <el-form-item label="用户名" prop="username">
@@ -78,8 +79,16 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
+        <el-button
+          v-if="editingUser"
+          type="warning"
+          plain
+          :loading="resettingPassword"
+          :disabled="submitting"
+          @click="resetPassword"
+        >重置密码</el-button>
+        <el-button :disabled="resettingPassword" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="resettingPassword" @click="submitForm">保存</el-button>
       </template>
     </el-dialog>
 
@@ -159,6 +168,7 @@ import api from '@/api'
 
 const loading = ref(false)
 const submitting = ref(false)
+const resettingPassword = ref(false)
 const dialogVisible = ref(false)
 const studentImportDialogVisible = ref(false)
 const pendingStudentsLoading = ref(false)
@@ -301,6 +311,36 @@ const submitForm = async () => {
     await loadUsers()
   } finally {
     submitting.value = false
+  }
+}
+
+const beforeCloseUserDialog = done => {
+  if (!resettingPassword.value) done()
+}
+
+const resetPassword = async () => {
+  if (!editingUser.value || resettingPassword.value || submitting.value) return
+  const user = editingUser.value
+  resettingPassword.value = true
+  try {
+    await ElMessageBox.confirm(
+      `确认重置用户“${user.real_name}”（用户名：${user.username}）的密码吗？重置后密码将与用户名相同，原密码将失效。`,
+      '重置密码',
+      {
+        type: 'warning',
+        confirmButtonText: '确认重置',
+        cancelButtonText: '取消',
+        distinguishCancelAndClose: true
+      }
+    )
+    await api.users.resetPassword(user.id)
+    ElMessage.success('密码已重置为该用户的用户名')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      console.error('重置密码失败', error)
+    }
+  } finally {
+    resettingPassword.value = false
   }
 }
 

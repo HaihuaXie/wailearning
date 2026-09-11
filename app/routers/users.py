@@ -422,6 +422,33 @@ def update_user(
     return user
 
 
+@router.post("/{user_id}/reset-password")
+def reset_user_password(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    if not is_admin(current_user):
+        raise HTTPException(status_code=403, detail="只有管理员可以重置用户密码")
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    user.hashed_password = get_password_hash(user.username)
+    LogService.log_update(
+        db=db,
+        user_id=current_user.id,
+        username=current_user.username,
+        target_type="用户",
+        target_id=user.id,
+        target_name=f"{user.real_name}({user.username})",
+        changes="重置密码",
+    )
+
+    return {"message": "密码已重置为该用户的用户名"}
+
+
 @router.delete("/{user_id}")
 def delete_user(
     user_id: int,
